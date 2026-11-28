@@ -35,7 +35,7 @@ repositories {
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
-    compileOnly("com.github.USER_GITHUB:VillagerMerchants-API:1.0.0")
+    compileOnly("com.github.Athlantes:VillagerMerchants-API:1.0.0")
 }
 ```
 
@@ -61,7 +61,7 @@ dependencies {
         <scope>provided</scope>
     </dependency>
     <dependency>
-        <groupId>com.github.USER_GITHUB</groupId>
+        <groupId>com.github.Athlantes</groupId>
         <artifactId>VillagerMerchants-API</artifactId>
         <version>1.0.0</version>
         <scope>provided</scope>
