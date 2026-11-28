@@ -1,29 +1,29 @@
-# VillagerMerchants – Developer API
+# VillagerMerchants Developer API
 
-API-ul îți permite să te legi de VillagerMerchants din propriul plugin: recompense custom, quest-uri, log-uri în sisteme interne, statistici, dashboard-uri.
+Hook into VillagerMerchants from your own plugin to build custom rewards, quest integrations, economy logs, or web dashboards.
 
-- **Pachet:** `org.riftlabs.villagerMerchants.api` (și `.api.event`)
-- **Versiune API:** `1` (`VillagerMerchantsAPI.API_VERSION`)
-- **Platforme:** Paper / Folia 1.21+, Java 21
-- **Regulă de aur:** tot ce e în afara pachetului `api` este intern și se poate schimba fără anunț.
+- **Package:** `org.riftlabs.villagerMerchants.api` (and `.api.event`)
+- **API Version:** `1` (`VillagerMerchantsAPI.API_VERSION`)
+- **Target:** Paper / Folia 1.21+, Java 21
+- **Note:** Everything outside the `api` package is internal and subject to change without notice.
 
 ---
 
-## 1. Adaugă API-ul în proiectul tău
+## Installation
 
-Nu ai nevoie de jar-ul pluginului. API-ul e un artifact separat, descărcat automat de Maven/Gradle.
+You do not need the full plugin JAR to compile against the API—it is published as a standalone artifact on JitPack.
 
-### plugin.yml (obligatoriu)
+### `plugin.yml`
+
+Declare VillagerMerchants as a dependency so Bukkit/Paper loads it before your plugin and exposes its API classes on the classpath:
 
 ```yaml
-# dacă pluginul tău NU funcționează fără VillagerMerchants:
+# Use depend if your plugin requires VillagerMerchants:
 depend: [VillagerMerchants]
 
-# dacă integrarea e opțională:
+# Use softdepend if the integration is optional:
 softdepend: [VillagerMerchants]
 ```
-
-`depend` / `softdepend` îți încarcă pluginul *după* VillagerMerchants și îi dă acces la clasele API-ului la rulare. Fără ele primești `NoClassDefFoundError`.
 
 ### Gradle (Kotlin DSL)
 
@@ -69,9 +69,11 @@ dependencies {
 </dependencies>
 ```
 
-> **Mereu `compileOnly` / `provided`.** Nu include (shade) API-ul în pluginul tău: dacă clasele ajung de două ori pe server, primești `ClassCastException` sau evenimentele nu ajung la listener-ele tale.
+> **Always use `compileOnly` / `provided`.** Do not shade the API into your JAR—loading duplicate API classes at runtime causes `ClassCastException`s and prevents Bukkit from dispatching events to your listeners.
 
-## 2. Obține API-ul
+---
+
+## Accessing the API
 
 ```java
 import org.riftlabs.villagerMerchants.api.VillagerMerchantsAPI;
@@ -79,187 +81,180 @@ import org.riftlabs.villagerMerchants.api.VillagerMerchantsAPI;
 @Override
 public void onEnable() {
     if (!VillagerMerchantsAPI.isAvailable()) {
-        getLogger().warning("VillagerMerchants lipsește, integrarea e oprită.");
+        getLogger().warning("VillagerMerchants not found, disabling integration.");
         return;
     }
+
     VillagerMerchantsAPI api = VillagerMerchantsAPI.get();
 }
 ```
 
-Alternativ, prin Bukkit Services:
+Alternatively, look it up via Bukkit's `ServicesManager`:
 
 ```java
-var reg = getServer().getServicesManager().getRegistration(VillagerMerchantsAPI.class);
-if (reg != null) { VillagerMerchantsAPI api = reg.getProvider(); }
+var registration = getServer().getServicesManager().getRegistration(VillagerMerchantsAPI.class);
+if (registration != null) {
+    VillagerMerchantsAPI api = registration.getProvider();
+}
 ```
 
-`get()` aruncă `IllegalStateException` dacă pluginul nu e pornit. Nu o apela dintr-un inițializator `static`.
+Calling `VillagerMerchantsAPI.get()` before VillagerMerchants is enabled throws an `IllegalStateException`. Avoid calling it inside `static` initializers.
 
 ---
 
-## 3. Evenimente
+## Events
 
-Toate sunt **informative** (nu se pot anula) și se declanșează *după* ce acțiunea s-a întâmplat. Se ascultă ca orice eveniment Bukkit.
+All API events are **informational** (non-cancellable) and fire *after* the action has already been processed and saved. Register them like any standard Bukkit event.
 
-| Eveniment | Când se declanșează | Date principale |
+| Event | When it fires | Key methods |
 |---|---|---|
-| `ShopCreateEvent` | Un jucător a închiriat un shop liber (după plată și salvare) | `getRenter()`, `getShop()`, `getRentDays()`, `getRentPrice()` |
-| `ShopBuyEvent` | Un client a cumpărat de la un shop (după ce banii/itemele s-au mutat) | `getBuyer()`, `getShop()`, `getTrade()`, `getTimes()`, `getUnitPrice()`, `getTotalPrice()`, `getTotalItemCount()`, `isMoneyTrade()` |
-| `ShopRentEndEvent` | Chiria s-a terminat și shop-ul nu mai există | `getShop()`, `getReason()`, `areItemsKept()` |
+| `ShopCreateEvent` | A player rents an available shop (after payment and save) | `getRenter()`, `getShop()`, `getRentDays()`, `getRentPrice()` |
+| `ShopBuyEvent` | A player buys from a shop (after items and currency transfer) | `getBuyer()`, `getShop()`, `getTrade()`, `getTimes()`, `getUnitPrice()`, `getTotalPrice()`, `getTotalItemCount()`, `isMoneyTrade()` |
+| `ShopRentEndEvent` | A shop rental ends and the shop is removed | `getShop()`, `getReason()`, `areItemsKept()` |
 
-`ShopRentEndEvent.Reason`:
+### `ShopRentEndEvent.Reason`
 
-- `EXPIRED` – chiria a expirat și perioada de grație a trecut
-- `CANCELLED` – ownerul a anulat chiria din meniu
-- `ADMIN_REMOVED` – un admin a șters NPC-ul (`/vm remove`, `/vm mm remove`, `/vm meg remove`)
+- `EXPIRED` — The rental expired and the grace period has passed.
+- `CANCELLED` — The owner cancelled the rental through the shop menu.
+- `ADMIN_REMOVED` — An admin deleted the NPC (`/vm remove`, `/vm mm remove`, or `/vm meg remove`).
 
-### Exemplu: recompensă la primul shop
+### Notes on `ShopBuyEvent`
+
+- **One click = one event.** Shift-clicking to buy 10 times fires a single `ShopBuyEvent` with `getTimes() == 10`.
+- `getUnitPrice()` already accounts for any active shop sale discount.
+- For item-for-item trades (no currency involved), `getUnitPrice()` and `getTotalPrice()` return `0`. Check `getTrade().pay1()` and `pay2()` for the per-trade item cost, and multiply by `getTimes()`.
+- `getShop()` returns the shop's state *immediately after* the purchase.
+
+### Event Examples
+
+**Reward a player on their first shop:**
 
 ```java
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.riftlabs.villagerMerchants.api.VillagerMerchantsAPI;
-import org.riftlabs.villagerMerchants.api.event.ShopCreateEvent;
-
-public class ShopRewards implements Listener {
-
-    @EventHandler
-    public void onCreate(ShopCreateEvent e) {
-        var player = e.getRenter();
-        if (VillagerMerchantsAPI.get().countShopsOwned(player.getUniqueId()) == 1) {
-            player.sendMessage("Primul tău shop! Ai primit 1000 de puncte de quest.");
-            // ... recompensa ta
-        }
+@EventHandler
+public void onShopCreate(ShopCreateEvent event) {
+    var player = event.getRenter();
+    if (VillagerMerchantsAPI.get().countShopsOwned(player.getUniqueId()) == 1) {
+        player.sendMessage("Congrats on your first shop! You earned 1,000 quest points.");
+        // Grant reward...
     }
 }
 ```
 
-### Exemplu: quest „vinde 100 de iteme”
+**Track "Sell 100 items" quest progress:**
 
 ```java
 @EventHandler
-public void onBuy(ShopBuyEvent e) {
-    UUID seller = e.getShop().owner();
-    questManager.addProgress(seller, "sell-items", e.getTotalItemCount());
+public void onShopBuy(ShopBuyEvent event) {
+    UUID seller = event.getShop().owner();
+    questManager.addProgress(seller, "sell-items", event.getTotalItemCount());
 }
 ```
 
-### Exemplu: log intern la sfârșitul chiriei
+**Log shop closures:**
 
 ```java
 @EventHandler
-public void onRentEnd(ShopRentEndEvent e) {
-    getLogger().info("Shop " + e.getShop().id() + " (" + e.getShop().ownerName() + ") "
-            + "s-a închis: " + e.getReason());
+public void onRentEnd(ShopRentEndEvent event) {
+    getLogger().info("Shop " + event.getShop().id() + " (" + event.getShop().ownerName() + ") closed: " + event.getReason());
 }
 ```
 
-### Detalii importante despre `ShopBuyEvent`
+---
 
-- Un **click = un eveniment**. Un shift-click care cumpără de 10 ori dă un singur eveniment cu `getTimes() == 10`.
-- `getUnitPrice()` conține reducerea (sale) deja aplicată.
-- La trade-uri cu iteme (fără bani), `getUnitPrice()` și `getTotalPrice()` sunt `0`; plata e în `getTrade().pay1()` / `pay2()` (per execuție, înmulțește cu `getTimes()`).
-- `getShop()` este starea shop-ului *imediat după* cumpărare.
+## Threading & Folia Support
+
+Events are **synchronous** and fire on whichever thread triggered the action:
+
+| Event | Thread |
+|---|---|
+| `ShopCreateEvent`, `ShopBuyEvent` | The interacting player's thread (on Folia: their region thread) |
+| `ShopRentEndEvent` | `EXPIRED`: Global scheduler · `CANCELLED`: Owner's thread · `ADMIN_REMOVED`: Admin's thread |
+
+Keep the following rules in mind:
+
+1. **Keep listeners fast.** Offload blocking work (HTTP requests, external database queries) to an async thread.
+2. **Respect Folia regions.** Never modify entities or blocks belonging to another region directly inside a listener; schedule the task on the appropriate region scheduler instead.
+3. **Reads are thread-safe.** All getter methods (`getShop`, `getShops`, etc.) return immutable snapshots and can be called safely from any thread.
+4. **Writes require the main thread.** Mutating methods such as `addRentDays` must be called on the main server thread (or the global region scheduler on Folia).
 
 ---
 
-## 4. Thread-uri și Folia
+## `VillagerMerchantsAPI` Reference
 
-Evenimentele **nu sunt asincrone** și rulează pe thread-ul unde s-a întâmplat acțiunea:
-
-| Eveniment | Thread |
+| Method | Description |
 |---|---|
-| `ShopCreateEvent`, `ShopBuyEvent` | thread-ul jucătorului (pe Folia: regiunea lui) |
-| `ShopRentEndEvent` | `EXPIRED`: scheduler-ul global · `CANCELLED`: thread-ul ownerului · `ADMIN_REMOVED`: thread-ul adminului |
+| `getApiVersion()` | Returns the API version of the installed VillagerMerchants plugin |
+| `getShop(UUID shopId)` | Looks up a shop by its persistent UUID (`Optional<ShopInfo>`) |
+| `getShopByNpc(String npcId)` | Looks up the active shop assigned to an NPC slot ID (from `/vm create`) |
+| `getShopByEntity(UUID entityId)` | Looks up a shop by the clicked NPC entity's UUID |
+| `getShops()` | Returns all currently rented shops |
+| `getShopsOwnedBy(UUID owner)` | Returns all shops owned by the given player |
+| `countShopsOwned(UUID owner)` | Returns how many shops the given player owns |
+| `isShopMember(UUID shopId, UUID player)` | Returns `true` if the player is the shop owner or listed as staff |
+| `getTrades(UUID shopId)` | Returns all configured trades for a shop (`List<TradeInfo>`) |
+| `getServerTotalSales()` | Returns total lifetime transactions across the server |
+| `getServerTotalMoney()` | Returns total lifetime currency earned across all shops |
+| `addRentDays(UUID shopId, int days)` | Adds free rental days to a shop, bypassing the owner's max rent cap |
 
-Reguli:
-
-1. Ține listener-ul **rapid**. Pentru lucruri lente (bază de date, HTTP) mută munca pe un thread async.
-2. Pe Folia, nu atinge entități/lumea altor jucători direct din listener; folosește scheduler-ul regiunii respective.
-3. Citirile din API (`getShop`, `getShops`, ...) sunt sigure de pe orice thread, pentru că returnează **snapshot-uri imutabile**.
-4. Metodele care *modifică* ceva (ex. `addRentDays`) se apelează doar de pe thread-ul principal (pe Folia: task global).
-
----
-
-## 5. Metodele din `VillagerMerchantsAPI`
-
-| Metodă | Ce face |
-|---|---|
-| `getApiVersion()` | Versiunea API a pluginului instalat |
-| `getShop(UUID shopId)` | Shop după id-ul stabil (`Optional<ShopInfo>`) |
-| `getShopByNpc(String npcId)` | Shop-ul închiriat pe slotul NPC (id-ul din `/vm create`) |
-| `getShopByEntity(UUID entityId)` | Shop-ul după UUID-ul entității pe care dă click jucătorul |
-| `getShops()` | Toate shop-urile închiriate |
-| `getShopsOwnedBy(UUID owner)` | Shop-urile unui jucător |
-| `countShopsOwned(UUID owner)` | Câte shop-uri are un jucător |
-| `isShopMember(UUID shopId, UUID player)` | Owner sau staff |
-| `getTrades(UUID shopId)` | Ofertele complete ale unui shop (`List<TradeInfo>`) |
-| `getServerTotalSales()` | Tranzacții pe tot serverul, din totdeauna |
-| `getServerTotalMoney()` | Bani câștigați de toate shop-urile, din totdeauna |
-| `addRentDays(UUID shopId, int days)` | Adaugă zile de chirie gratis (recompensă). Ignoră limita maximă de chirie a ownerului |
-
-### Exemplu: afișează shop-urile unui jucător
+### Usage Snippets
 
 ```java
+// List all shops owned by a player
 var api = VillagerMerchantsAPI.get();
 for (ShopInfo shop : api.getShopsOwnedBy(player.getUniqueId())) {
-    player.sendMessage(shop.npcId() + " – " + shop.totalSales() + " vânzări, "
+    player.sendMessage(shop.npcId() + " — " + shop.totalSales() + " sales, "
             + shop.ratingAverage() + "★ (" + shop.ratingCount() + ")");
 }
-```
 
-### Exemplu: recompensă = 3 zile de chirie
-
-```java
-// pe thread-ul principal
+// Grant 3 bonus rental days (must run on the main thread)
 VillagerMerchantsAPI.get().addRentDays(shopId, 3);
 ```
 
 ---
 
-## 6. Obiectele returnate
+## Data Models
 
-### `ShopInfo` (record imutabil)
+### `ShopInfo` (immutable record)
 
-| Câmp | Descriere |
+| Field | Description |
 |---|---|
-| `id` | id stabil al shop-ului (rămâne la fel după restart; **nu** e UUID-ul entității NPC) |
-| `owner`, `ownerName` | UUID și ultimul nume cunoscut (poate fi `null`) |
-| `npcId` | slotul NPC pe care e închiriat |
-| `location` | `world;x;y;z;yaw;pitch` |
-| `rentExpiry` | momentul expirării chiriei (epoch millis) |
-| `open` | `true` cât timp chiria e plătită (`false` = perioadă de grație, shop închis) |
-| `onSale`, `salePercent` | dacă rulează o reducere, și cât |
-| `featured` | dacă are listare promovată |
-| `ratingAverage`, `ratingCount` | scor mediu și numărul de voturi |
-| `totalSales` | tranzacții făcute de ownerul curent în acest shop |
-| `tradeCount` | numărul de oferte complete |
-| `staff` | UUID → nume rol (copie nemodificabilă) |
+| `id` | Persistent shop UUID (survives restarts; **not** the NPC entity UUID) |
+| `owner`, `ownerName` | Owner UUID and last known username (may be `null`) |
+| `npcId` | NPC slot ID the shop is bound to |
+| `location` | Serialized location (`world;x;y;z;yaw;pitch`) |
+| `rentExpiry` | Expiration timestamp in epoch milliseconds |
+| `open` | `true` while rent is active; `false` during the grace period |
+| `onSale`, `salePercent` | Whether a shop-wide discount is active and its percentage |
+| `featured` | Whether the shop has a featured listing |
+| `ratingAverage`, `ratingCount` | Average star rating and total vote count |
+| `totalSales` | Transactions completed under the current owner |
+| `tradeCount` | Number of configured trades in the shop |
+| `staff` | Unmodifiable `Map<UUID, String>` mapping staff UUIDs to role names |
 
-Metode utile: `isMember(UUID)`, `rentTimeLeftMillis()`.
+Helper methods: `isMember(UUID)` and `rentTimeLeftMillis()`.
 
-### `TradeInfo` (record imutabil)
+### `TradeInfo` (immutable record)
 
-`slot`, `result`, `pay1`, `pay2`, `price`, plus `isMoney()`. Toate `ItemStack`-urile sunt **copii**: le poți modifica liber.
+Exposes `slot`, `result`, `pay1`, `pay2`, `price`, and `isMoney()`. All `ItemStack` instances are defensive copies and can be mutated safely.
 
 ---
 
-## 7. Plugin de exemplu (complet)
+## Complete Example Plugin
 
-`plugin.yml`:
+### `plugin.yml`
 
 ```yaml
 name: ShopQuests
-main: com.exemplu.shopquests.ShopQuests
+main: com.example.shopquests.ShopQuests
 version: 1.0
 api-version: '1.21'
 depend: [VillagerMerchants]
 ```
 
-`ShopQuests.java`:
+### `ShopQuests.java`
 
 ```java
-package com.exemplu.shopquests;
+package com.example.shopquests;
 
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -274,46 +269,46 @@ public final class ShopQuests extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("Conectat la VillagerMerchants, API v"
-                + VillagerMerchantsAPI.get().getApiVersion());
+        getLogger().info("Hooked into VillagerMerchants (API v"
+                + VillagerMerchantsAPI.get().getApiVersion() + ")");
     }
 
     @EventHandler
-    public void onCreate(ShopCreateEvent e) {
-        getLogger().info(e.getRenter().getName() + " a închiriat " + e.getShop().npcId()
-                + " pentru " + e.getRentDays() + " zile (" + e.getRentPrice() + ")");
+    public void onCreate(ShopCreateEvent event) {
+        getLogger().info(event.getRenter().getName() + " rented " + event.getShop().npcId()
+                + " for " + event.getRentDays() + " days (" + event.getRentPrice() + ")");
     }
 
     @EventHandler
-    public void onBuy(ShopBuyEvent e) {
-        if (e.isMoneyTrade() && e.getTotalPrice() >= 10_000) {
-            getLogger().info("Vânzare mare: " + e.getBuyer().getName() + " → "
-                    + e.getShop().ownerName() + " · " + e.getTotalPrice());
+    public void onBuy(ShopBuyEvent event) {
+        if (event.isMoneyTrade() && event.getTotalPrice() >= 10_000) {
+            getLogger().info("Large sale: " + event.getBuyer().getName() + " -> "
+                    + event.getShop().ownerName() + " (" + event.getTotalPrice() + ")");
         }
     }
 
     @EventHandler
-    public void onRentEnd(ShopRentEndEvent e) {
-        getLogger().info("Shop închis (" + e.getReason() + "): " + e.getShop().ownerName());
+    public void onRentEnd(ShopRentEndEvent event) {
+        getLogger().info("Shop closed (" + event.getReason() + "): " + event.getShop().ownerName());
     }
 }
 ```
 
 ---
 
-## 8. Întrebări frecvente
+## FAQ
 
-**Pot anula o cumpărare?**
-Nu. Evenimentele sunt informative. Pentru blocarea anumitor trade-uri există deja setările anti-abuse din `config.yml`.
+**Can I cancel a purchase?**  
+No. All API events are informational. If you want to restrict certain trades, use the anti-abuse settings in `config.yml`.
 
-**Primesc evenimente și când un shop e reîncărcat la restart?**
-Nu. `ShopCreateEvent` apare doar la o închiriere nouă, iar `ShopRentEndEvent` doar când un shop este șters.
+**Do events fire when shops are loaded on server startup?**  
+No. `ShopCreateEvent` only fires when a player rents a new shop, and `ShopRentEndEvent` only fires when a shop is removed.
 
-**Ce fac dacă folosesc `softdepend`?**
-Verifică `VillagerMerchantsAPI.isAvailable()` și ține tot codul care folosește API-ul într-o clasă separată (altfel JVM-ul poate da `NoClassDefFoundError` când pluginul lipsește).
+**How should I handle `softdepend` safely?**  
+Check `VillagerMerchantsAPI.isAvailable()` in `onEnable()` and keep all classes that import VillagerMerchants types separated from your main plugin class. Otherwise, the JVM may throw a `NoClassDefFoundError` when VillagerMerchants isn't installed.
 
-**API-ul se schimbă între versiuni?**
-`API_VERSION` crește când se adaugă ceva. Poți compara `getApiVersion()` cu versiunea pentru care ai compilat, ca să știi dacă o metodă nouă e disponibilă.
+**How does API versioning work?**  
+`VillagerMerchantsAPI.API_VERSION` increments whenever new API methods or events are introduced. Compare `api.getApiVersion()` against the version you compiled with before calling newer methods.
 
-**Unde cer un eveniment sau o metodă nouă?**
-Folosește canalul de suport al pluginului (completează aici linkul tău de suport).
+**Where can I request new events or API methods?**  
+Open an issue on this repository or reach out through the plugin's support channel.

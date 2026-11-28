@@ -23,7 +23,6 @@
     </repositories>
 
     <dependencies>
-        <!-- provided: serverul are deja Paper. Aduce și org.jetbrains.annotations. -->
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
@@ -34,7 +33,6 @@
 
     <build>
         <plugins>
-            <!-- jar cu surse, ca IDE-urile să arate codul și javadoc-ul -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-source-plugin</artifactId>
