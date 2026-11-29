@@ -8,10 +8,8 @@ import org.riftlabs.villagerMerchants.api.ShopInfo;
 import org.riftlabs.villagerMerchants.api.TradeInfo;
 
 /**
- * A customer bought from a shop. Fired once per click, after the money / items already moved, so a shift-click that
- * bought 10 times is ONE event with {@link #getTimes()} == 10. Informational: it cannot be cancelled.
- * <p>
- * Thread: the buyer's own thread (on Folia, their region thread). Not asynchronous. Keep your listener fast.
+ * Fired when a customer completes a purchase from a shop.
+ * This is fired once per transaction, after money and items have been exchanged.
  */
 public class ShopBuyEvent extends Event {
     private static final HandlerList HANDLERS = new HandlerList();
@@ -34,21 +32,35 @@ public class ShopBuyEvent extends Event {
     }
 
     public @NotNull Player getBuyer() { return buyer; }
-    /** The shop, as it was right after the purchase. */
+
     public @NotNull ShopInfo getShop() { return shop; }
-    /** The offer that was bought. */
+
     public @NotNull TradeInfo getTrade() { return trade; }
-    /** How many times the offer was executed by this click (1, or more with shift-click). */
+
+    /**
+     * @return How many times the offer was executed by this click.
+     */
     public int getTimes() { return times; }
-    /** True if the buyer paid money, false if they paid with items. */
+
     public boolean isMoneyTrade() { return trade.isMoney(); }
-    /** Money paid per execution, sale already applied. 0 for item trades. */
+
+    /**
+     * @return Money paid per execution (sale already applied). 0 for item trades.
+     */
     public double getUnitPrice() { return unitPrice; }
-    /** Money paid in total ({@code unitPrice * times}). 0 for item trades. */
+
+    /**
+     * @return Money paid in total. 0 for item trades.
+     */
     public double getTotalPrice() { return totalPrice; }
-    /** Total number of items the buyer received ({@code result amount * times}). */
+
+    /**
+     * @return Total number of items the buyer received.
+     */
     public int getTotalItemCount() { return trade.result().getAmount() * times; }
 
-    @Override public @NotNull HandlerList getHandlers() { return HANDLERS; }
+    @Override
+    public @NotNull HandlerList getHandlers() { return HANDLERS; }
+
     public static @NotNull HandlerList getHandlerList() { return HANDLERS; }
 }
